@@ -60,10 +60,10 @@ def main():
         
         # 显示推送配置信息
         print("\n推送配置信息:")
-        if config.has_section('wechat') and config.get('wechat', 'corpid') != 'your_corpid':
-            print("- 企业微信应用推送: 已配置")
+        if config.has_section('wechat') and config.getboolean('wechat', 'enable', fallback=False):
+            print("- 企业微信应用推送: 已启用")
         else:
-            print("- 企业微信应用推送: 未配置或使用默认值")
+            print("- 企业微信应用推送: 未启用")
             
         if config.has_section('webhook') and config.getboolean('webhook', 'enable', fallback=False):
             print("- 企业微信群机器人推送: 已启用")

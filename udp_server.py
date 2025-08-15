@@ -62,6 +62,11 @@ def format_message(message):
 # 发送消息到企业微信应用
 def send_to_wechat(message, logger, config):
     try:
+        # 检查企业微信应用是否启用
+        if not config.getboolean('wechat', 'enable', fallback=False):
+            logger.info("企业微信应用推送未启用")
+            return False
+            
         # 获取企业微信配置
         corpid = config.get('wechat', 'corpid')
         corpsecret = config.get('wechat', 'corpsecret')
@@ -168,9 +173,9 @@ def start_udp_server(logger, config):
                 message = data.decode('utf-8')
                 logger.info(f"从 {addr} 接收到消息: {message}")
                 
-                # 发送到企业微信应用（如果配置了企业微信应用）
+                # 发送到企业微信应用
                 try:
-                    if config.has_section('wechat') and config.get('wechat', 'corpid') != 'your_corpid':
+                    if config.has_section('wechat') and config.getboolean('wechat', 'enable', fallback=False):
                         send_result = send_to_wechat(message, logger, config)
                         if not send_result:
                             logger.warning("发送到企业微信应用失败")

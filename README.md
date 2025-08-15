@@ -31,6 +31,7 @@ buffer_size = 8192  # 缓冲区大小
 
 [wechat]
 # 企业微信配置（需要企业管理员权限创建应用）
+enable = true                  # 是否启用企业微信应用推送
 corpid = your_corpid           # 企业ID
 corpsecret = your_corpsecret   # 应用的凭证密钥
 agentid = your_agentid         # 应用ID
@@ -84,6 +85,7 @@ python test_client.py "这是一条测试告警消息"
 - 登录[企业微信管理后台](https://work.weixin.qq.com/wework_admin/)
 - 创建应用并获取企业ID(corpid)、应用ID(agentid)和应用密钥(corpsecret)
 - 在config.ini中填入相关参数
+- 设置`enable = true`启用企业微信应用推送，设置`enable = false`禁用
 
 ### 2. 企业微信群机器人webhook推送（普通用户可用）
 
