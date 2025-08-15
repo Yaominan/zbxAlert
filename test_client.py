@@ -14,26 +14,108 @@ except ImportError:
 import os
 
 # 配置日志
-def setup_logger():
-    logger = logging.getLogger('udp_client')
-    logger.setLevel(logging.INFO)
+def setup_logger(log_level='info', log_file=None, max_bytes=10*1024*1024, backup_count=3):
+    # 设置日志级别
+    level_map = {
+        'debug': logging.DEBUG,
+        'info': logging.INFO,
+        'warning': logging.WARNING,
+        'error': logging.ERROR,
+        'critical': logging.CRITICAL
+    }
+    log_level = log_level.lower()
+    level = level_map.get(log_level, logging.INFO)
     
-    # 创建控制台处理器
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(logging.INFO)
+    # 创建日志记录器
+    logger = logging.getLogger('udp_client')
+    logger.setLevel(level)
+    
+    # 清除已有的处理器
+    if logger.handlers:
+        for handler in logger.handlers:
+            logger.removeHandler(handler)
     
     # 创建格式化器
     formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s', 
                                  datefmt='%Y-%m-%d %H:%M:%S')
+    
+    # 创建控制台处理器
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(level)
     console_handler.setFormatter(formatter)
     
-    # 添加处理器到日志记录器
+    # 添加控制台处理器到日志记录器
     logger.addHandler(console_handler)
     
-    return logger
+    # 创建文件处理器
+    is_new_file = False
+    try:
+        # 确定日志文件路径
+        if not log_file:
+            log_file = 'client.log'
+            
+            # 如果是打包后的可执行文件，使用可执行文件所在目录
+            if getattr(sys, 'frozen', False):
+                executable_dir = os.path.dirname(sys.executable)
+                log_file = os.path.join(executable_dir, 'client.log')
+            else:
+                # 否则使用脚本所在目录
+                script_dir = os.path.dirname(os.path.abspath(__file__))
+                log_file = os.path.join(script_dir, 'client.log')
+        
+        # 确保日志文件所在目录存在
+        log_dir = os.path.dirname(log_file)
+        if log_dir and not os.path.exists(log_dir):
+            os.makedirs(log_dir)
+        
+        # 检查日志文件是否是新创建的
+        is_new_file = not os.path.exists(log_file) or os.path.getsize(log_file) == 0
+        
+        # 创建轮转文件处理器，处理Python 2.7兼容性
+        try:
+            # 尝试导入RotatingFileHandler
+            from logging.handlers import RotatingFileHandler
+            
+            if sys.version_info[0] >= 3:
+                file_handler = RotatingFileHandler(
+                    log_file, 
+                    maxBytes=max_bytes, 
+                    backupCount=backup_count,
+                    encoding='utf-8'
+                )
+            else:
+                # Python 2.7不支持encoding参数
+                file_handler = RotatingFileHandler(
+                    log_file, 
+                    maxBytes=max_bytes, 
+                    backupCount=backup_count
+                )
+        except (ImportError, AttributeError):
+            # 如果导入失败，使用普通FileHandler
+            if sys.version_info[0] >= 3:
+                file_handler = logging.FileHandler(log_file, encoding='utf-8')
+            else:
+                # Python 2.7不支持encoding参数
+                file_handler = logging.FileHandler(log_file)
+        
+        file_handler.setLevel(level)
+        file_handler.setFormatter(formatter)
+        
+        # 添加文件处理器到日志记录器
+        logger.addHandler(file_handler)
+        
+        # 只在日志文件是新创建的时候记录日志文件位置
+        if is_new_file:
+            logger.info("日志文件位置: {0}".format(os.path.abspath(log_file)))
+    except Exception as e:
+        # 如果创建文件处理器失败，只记录到控制台
+        logger.warning("无法创建日志文件: {0}".format(str(e)))
+    
+    return logger, is_new_file
 
 # 全局日志记录器
-logger = setup_logger()
+# 初始化为None，将在main函数中根据命令行参数进行设置
+logger = None
 
 def get_current_time():
     # 获取当前时间，格式化为字符串
@@ -41,6 +123,14 @@ def get_current_time():
 
 def log_message(message, level='info'):
     # 记录日志消息
+    global logger
+    
+    # 如果logger尚未初始化，使用print函数输出消息
+    if logger is None:
+        print("{0} - {1}".format(level.upper(), message))
+        return
+    
+    # 根据级别记录日志
     if level.lower() == 'debug':
         logger.debug(message)
     elif level.lower() == 'warning':
@@ -52,7 +142,7 @@ def log_message(message, level='info'):
     else:
         logger.info(message)
 
-def load_config(config_file=None):
+def load_config(config_file=None, silent=False):
     config = configparser.ConfigParser()
     
     # 默认配置
@@ -89,6 +179,7 @@ buffer_size = 8192
     
     # 尝试读取配置文件
     config_found = False
+    loaded_path = None
     for path in config_paths:
         if os.path.exists(path):
             try:
@@ -98,15 +189,19 @@ buffer_size = 8192
                 except TypeError:
                     with open(path, 'r') as f:
                         config.readfp(f)  # Python 2
-                log_message("已加载配置文件: {0}".format(path), 'info')
+                if not silent:
+                    print("已加载配置文件: {0}".format(path))
+                loaded_path = path
                 config_found = True
                 break
             except Exception as e:
-                log_message("读取配置文件 {0} 时出错: {1}".format(path, str(e)), 'warning')
+                if not silent:
+                    print("读取配置文件 {0} 时出错: {1}".format(path, str(e)))
     
     # 如果没有找到配置文件，使用默认配置
     if not config_found:
-        log_message("未找到配置文件，使用默认配置", 'warning')
+        if not silent:
+            print("未找到配置文件，使用默认配置")
         if sys.version_info[0] >= 3:
             config.read_string(default_config)
         else:
@@ -114,7 +209,7 @@ buffer_size = 8192
             from io import StringIO
             config.readfp(StringIO(default_config))
     
-    return config
+    return config, loaded_path
 
 def check_host_reachable(host, port, timeout=1):
     # 检查主机是否可达
@@ -182,6 +277,13 @@ def create_default_config(config_path):
 host = 0.0.0.0
 port = 9999
 buffer_size = 8192
+
+[logging]
+# 日志配置
+log_level = info
+log_file = client.log
+max_bytes = 10485760
+backup_count = 3
 '''
     
     try:
@@ -215,6 +317,9 @@ def parse_arguments():
     parser.add_argument('-f', '--force', action='store_true', help='强制发送消息，不检查主机是否可达')
     parser.add_argument('-c', '--config', help='指定配置文件路径')
     parser.add_argument('--create-config', help='创建默认配置文件到指定路径')
+    parser.add_argument('--log-level', choices=['debug', 'info', 'warning', 'error', 'critical'],
+                      default='info', help='设置日志级别，默认为info')
+    parser.add_argument('--log-file', help='指定日志文件路径，默认为脚本目录下的client.log')
     
     # 如果没有参数，显示帮助信息
     if len(sys.argv) == 1:
@@ -233,8 +338,50 @@ def main():
         return 0
     
     try:
+        # 初始化全局日志记录器
+        global logger
+        
+        # 尝试从配置文件中读取日志配置
+        log_level = args.log_level
+        log_file = args.log_file
+        max_bytes = 10*1024*1024  # 默认10MB
+        backup_count = 3  # 默认3个备份
+        
         # 加载配置，如果指定了配置文件路径，则使用指定的配置文件
-        config = load_config(args.config)
+        # 使用silent=True避免在配置加载阶段输出日志
+        config, loaded_path = load_config(args.config, silent=True)
+        
+        # 如果配置文件中有日志配置，则使用配置文件中的值
+        if config.has_section('logging'):
+            if not args.log_level and config.has_option('logging', 'log_level'):
+                log_level = config.get('logging', 'log_level')
+            if not args.log_file and config.has_option('logging', 'log_file'):
+                log_file = config.get('logging', 'log_file')
+            if config.has_option('logging', 'max_bytes'):
+                try:
+                    max_bytes = config.getint('logging', 'max_bytes')
+                except (ValueError, TypeError):
+                    pass
+            if config.has_option('logging', 'backup_count'):
+                try:
+                    backup_count = config.getint('logging', 'backup_count')
+                except (ValueError, TypeError):
+                    pass
+        
+        # 初始化日志记录器
+        logger, is_new_file = setup_logger(
+            log_level=log_level,
+            log_file=log_file,
+            max_bytes=max_bytes,
+            backup_count=backup_count
+        )
+        
+        # 只在日志文件是新创建的时候记录配置文件加载信息
+        if is_new_file:
+            if loaded_path:
+                log_message("已加载配置文件: {0}".format(loaded_path), 'info')
+            else:
+                log_message("未找到配置文件，使用默认配置", 'warning')
         
         # 确定服务器地址和端口
         host = args.server if args.server else config.get('server', 'host')
